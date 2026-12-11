@@ -40,7 +40,7 @@
         }
         .status-badge {
             background-color: #242434;
-            color: #00E676;
+            color: #FFD600;
             padding: 4px 10px;
             border-radius: 12px;
             font-size: 12px;
@@ -62,7 +62,7 @@
             padding: 6px 12px;
             border-radius: 8px;
             font-size: 13px;
-            width: 240px;
+            width: 340px;
         }
         .room-config button {
             background-color: #2563EB;
@@ -173,11 +173,11 @@
     <header>
         <div class="header-left">
             <h1>ThatsApp Web</h1>
-            <span class="status-badge" id="statusBadge">Connected 🟢</span>
+            <span class="status-badge" id="statusBadge" style="color: #FFD600;">Connecting... 🟡</span>
         </div>
         <div class="room-config">
-            <label for="roomInput">Room Key:</label>
-            <input type="text" id="roomInput" value="patryk30000_thatsapp_server">
+            <label for="roomInput">Room / Bin URL:</label>
+            <input type="text" id="roomInput" value="https://api.npoint.io/thatsapp_default_room">
             <button onclick="changeRoom()">Connect</button>
         </div>
     </header>
@@ -194,8 +194,6 @@
     </div>
 
     <script>
-        const RELAY_BASE_URL = "https://kvdb.io/8xKz4qP9mW/";
-        let roomKey = "patryk30000_thatsapp_server";
         const clientId = "web_pc_" + Math.random().toString(36).substring(2, 9);
         const processedMessageIds = new Set();
         let pollInterval = null;
@@ -204,14 +202,26 @@
             startPolling();
         }
 
-        function changeRoom() {
+        function getEndpointUrl() {
             const input = document.getElementById("roomInput").value.trim();
-            if (input) {
-                roomKey = input.replace(/[^a-zA-Z0-9_]/g, "_");
-                processedMessageIds.clear();
-                document.getElementById("chatContainer").innerHTML = "";
-                startPolling();
+            if (input.startsWith("http://") || input.startsWith("https://")) {
+                return input;
+            } else {
+                return "https://api.npoint.io/" + input.replace(/[^a-zA-Z0-9_]/g, "_");
             }
+        }
+
+        function changeRoom() {
+            processedMessageIds.clear();
+            document.getElementById("chatContainer").innerHTML = "";
+            setStatus("Connecting... 🟡", "#FFD600");
+            startPolling();
+        }
+
+        function setStatus(text, color) {
+            const badge = document.getElementById("statusBadge");
+            badge.textContent = text;
+            badge.style.color = color;
         }
 
         function startPolling() {
@@ -221,22 +231,29 @@
         }
 
         async function fetchMessages() {
+            const endpoint = getEndpointUrl();
             try {
-                const response = await fetch(RELAY_BASE_URL + roomKey);
-                if (response.ok) {
-                    const text = await response.text();
-                    if (text.trim().startsWith("[")) {
-                        const messages = JSON.parse(text);
-                        messages.forEach(msg => {
-                            if (!processedMessageIds.has(msg.msgId)) {
-                                processedMessageIds.add(msg.msgId);
-                                appendMessage(msg.text, msg.sender === clientId, msg.timestamp);
-                            }
-                        });
+                const response = await fetch(endpoint);
+                if (response.ok || response.status === 404) {
+                    setStatus("Connected 🟢", "#00E676");
+                    if (response.ok) {
+                        const text = await response.text();
+                        if (text.trim().startsWith("[")) {
+                            const messages = JSON.parse(text);
+                            messages.forEach(msg => {
+                                if (!processedMessageIds.has(msg.msgId)) {
+                                    processedMessageIds.add(msg.msgId);
+                                    appendMessage(msg.text, msg.sender === clientId, msg.timestamp);
+                                }
+                            });
+                        }
                     }
+                } else {
+                    setStatus("Offline 🔴", "#FF5252");
                 }
             } catch (e) {
                 console.error("Polling error:", e);
+                setStatus("Offline 🔴", "#FF5252");
             }
         }
 
@@ -261,10 +278,12 @@
             processedMessageIds.add(msgId);
             appendMessage(text, true, timestamp);
 
+            const endpoint = getEndpointUrl();
+
             try {
                 // Fetch current array
                 let messages = [];
-                const res = await fetch(RELAY_BASE_URL + roomKey);
+                const res = await fetch(endpoint);
                 if (res.ok) {
                     const txt = await res.text();
                     if (txt.trim().startsWith("[")) {
@@ -275,13 +294,24 @@
                 messages.push(newMsg);
                 while (messages.length > 50) messages.shift();
 
-                await fetch(RELAY_BASE_URL + roomKey, {
+                let postRes = await fetch(endpoint, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(messages)
                 });
+
+                if (!postRes.ok) {
+                    await fetch(endpoint, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(messages)
+                    });
+                }
+
+                setStatus("Connected 🟢", "#00E676");
             } catch (e) {
                 console.error("Send error:", e);
+                setStatus("Offline 🔴", "#FF5252");
             }
         }
 
